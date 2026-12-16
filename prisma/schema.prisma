@@ -1,0 +1,202 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "mysql"
+  url      = env("DATABASE_URL")
+}
+
+// =====================================================================
+// TABEL MASTER (pengganti enum)
+// Baris diisi oleh migration. Kode mencari baris lewat kolom `nama`,
+// jadi JANGAN mengganti isi `nama` tanpa mengubah src/constants/master.js
+// =====================================================================
+
+model Role {
+  id   String @id @default(uuid()) @db.Char(36)
+  nama String @unique @db.VarChar(100)
+
+  users User[]
+
+  @@map("roles")
+}
+
+model StatusPeserta {
+  id   String @id @default(uuid()) @db.Char(36)
+  nama String @unique @db.VarChar(100)
+
+  peserta Peserta[]
+
+  @@map("status_peserta")
+}
+
+model StatusKegiatan {
+  id   String @id @default(uuid()) @db.Char(36)
+  nama String @unique @db.VarChar(100)
+
+  kegiatan Kegiatan[]
+
+  @@map("status_kegiatan")
+}
+
+model StatusKehadiran {
+  id   String @id @default(uuid()) @db.Char(36)
+  nama String @unique @db.VarChar(100)
+
+  kehadiran Kehadiran[]
+
+  @@map("status_kehadiran")
+}
+
+model StatusPersetujuan {
+  id   String @id @default(uuid()) @db.Char(36)
+  nama String @unique @db.VarChar(100)
+
+  kehadiran Kehadiran[]
+
+  @@map("status_persetujuan")
+}
+
+model StatusMonitoring {
+  id   String @id @default(uuid()) @db.Char(36)
+  nama String @unique @db.VarChar(100)
+
+  monitoring Monitoring[]
+
+  @@map("status_monitoring")
+}
+
+// =====================================================================
+// DATA UTAMA
+// =====================================================================
+
+model User {
+  id             String   @id @default(uuid()) @db.Char(36)
+  username       String   @unique @db.VarChar(100)
+  passwordHash   String   @map("password_hash") @db.VarChar(255)
+  nama           String   @db.VarChar(191)
+  email          String?  @unique @db.VarChar(191)
+  roleId         String   @map("role_id") @db.Char(36)
+  aktif          Boolean  @default(true)
+  dibuatPada     DateTime @default(now()) @map("dibuat_pada") @db.DateTime(3)
+  diperbaruiPada DateTime @updatedAt @map("diperbarui_pada") @db.DateTime(3)
+
+  role               Role         @relation(fields: [roleId], references: [id], onDelete: Restrict)
+  profilPeserta      Peserta?     @relation("PesertaAkun")
+  pesertaBinaan      Peserta[]    @relation("PesertaCI")
+  feedback           Feedback[]   @relation("FeedbackPenulis")
+  kehadiranDisetujui Kehadiran[]  @relation("KehadiranDisetujuiOleh")
+  monitoringDibuat   Monitoring[] @relation("MonitoringCI")
+
+  @@index([roleId])
+  @@map("users")
+}
+
+model Peserta {
+  id             String    @id @default(uuid()) @db.Char(36)
+  userId         String    @unique @map("user_id") @db.Char(36)
+  ciUserId       String?   @map("ci_user_id") @db.Char(36)
+  institusi      String?   @db.VarChar(191)
+  jurusan        String?   @db.VarChar(191)
+  tanggalMulai   DateTime? @map("tanggal_mulai") @db.Date
+  tanggalSelesai DateTime? @map("tanggal_selesai") @db.Date
+  statusId       String    @map("status_id") @db.Char(36)
+  dibuatPada     DateTime  @default(now()) @map("dibuat_pada") @db.DateTime(3)
+  diperbaruiPada DateTime  @updatedAt @map("diperbarui_pada") @db.DateTime(3)
+
+  user       User          @relation("PesertaAkun", fields: [userId], references: [id], onDelete: Cascade)
+  ci         User?         @relation("PesertaCI", fields: [ciUserId], references: [id], onDelete: SetNull)
+  status     StatusPeserta @relation(fields: [statusId], references: [id], onDelete: Restrict)
+  kegiatan   Kegiatan[]
+  kehadiran  Kehadiran[]
+  monitoring Monitoring[]
+
+  @@index([ciUserId])
+  @@index([statusId])
+  @@map("peserta")
+}
+
+model Kegiatan {
+  id             String    @id @default(uuid()) @db.Char(36)
+  pesertaId      String    @map("peserta_id") @db.Char(36)
+  tanggal        DateTime  @db.Date
+  judul          String    @db.VarChar(191)
+  uraian         String    @db.Text
+  statusId       String    @map("status_id") @db.Char(36)
+  dibuatPada     DateTime  @default(now()) @map("dibuat_pada") @db.DateTime(3)
+  diperbaruiPada DateTime  @updatedAt @map("diperbarui_pada") @db.DateTime(3)
+  // Soft delete: null = aktif, terisi = sudah dihapus.
+  dihapusPada    DateTime? @map("dihapus_pada") @db.DateTime(3)
+
+  peserta  Peserta        @relation(fields: [pesertaId], references: [id], onDelete: Cascade)
+  status   StatusKegiatan @relation(fields: [statusId], references: [id], onDelete: Restrict)
+  feedback Feedback[]
+
+  @@index([pesertaId, tanggal])
+  @@index([statusId])
+  @@map("kegiatan")
+}
+
+model Feedback {
+  id         String   @id @default(uuid()) @db.Char(36)
+  kegiatanId String   @map("kegiatan_id") @db.Char(36)
+  ciUserId   String?  @map("ci_user_id") @db.Char(36)
+  isi        String   @db.Text
+  dibuatPada DateTime @default(now()) @map("dibuat_pada") @db.DateTime(3)
+
+  kegiatan Kegiatan @relation(fields: [kegiatanId], references: [id], onDelete: Cascade)
+  penulis  User?    @relation("FeedbackPenulis", fields: [ciUserId], references: [id], onDelete: SetNull)
+
+  @@index([kegiatanId, dibuatPada])
+  @@index([ciUserId])
+  @@map("feedback")
+}
+
+model Kehadiran {
+  id                  String    @id @default(uuid()) @db.Char(36)
+  pesertaId           String    @map("peserta_id") @db.Char(36)
+  tanggal             DateTime  @db.Date
+  statusId            String    @map("status_id") @db.Char(36)
+  checkInPada         DateTime? @map("check_in_pada") @db.DateTime(3)
+  checkOutPada        DateTime? @map("check_out_pada") @db.DateTime(3)
+  alasan              String?   @db.Text
+  buktiUrl            String?   @map("bukti_url") @db.VarChar(2048)
+  statusPersetujuanId String?   @map("status_persetujuan_id") @db.Char(36)
+  disetujuiOleh       String?   @map("disetujui_oleh") @db.Char(36)
+  disetujuiPada       DateTime? @map("disetujui_pada") @db.DateTime(3)
+  catatanPenolakan    String?   @map("catatan_penolakan") @db.Text
+  dibuatPada          DateTime  @default(now()) @map("dibuat_pada") @db.DateTime(3)
+  diperbaruiPada      DateTime  @updatedAt @map("diperbarui_pada") @db.DateTime(3)
+
+  peserta           Peserta            @relation(fields: [pesertaId], references: [id], onDelete: Cascade)
+  ci                User?              @relation("KehadiranDisetujuiOleh", fields: [disetujuiOleh], references: [id], onDelete: SetNull)
+  status            StatusKehadiran    @relation(fields: [statusId], references: [id], onDelete: Restrict)
+  statusPersetujuan StatusPersetujuan? @relation(fields: [statusPersetujuanId], references: [id], onDelete: Restrict)
+
+  @@unique([pesertaId, tanggal])
+  @@index([statusId])
+  @@index([statusPersetujuanId, tanggal])
+  @@map("kehadiran")
+}
+
+model Monitoring {
+  id             String    @id @default(uuid()) @db.Char(36)
+  pesertaId      String    @map("peserta_id") @db.Char(36)
+  ciUserId       String?   @map("ci_user_id") @db.Char(36)
+  periodeMulai   DateTime  @map("periode_mulai") @db.Date
+  periodeSelesai DateTime? @map("periode_selesai") @db.Date
+  catatan        String    @db.Text
+  statusId       String    @map("status_id") @db.Char(36)
+  dibuatPada     DateTime  @default(now()) @map("dibuat_pada") @db.DateTime(3)
+  diperbaruiPada DateTime  @updatedAt @map("diperbarui_pada") @db.DateTime(3)
+
+  peserta Peserta          @relation(fields: [pesertaId], references: [id], onDelete: Cascade)
+  ci      User?            @relation("MonitoringCI", fields: [ciUserId], references: [id], onDelete: SetNull)
+  status  StatusMonitoring @relation(fields: [statusId], references: [id], onDelete: Restrict)
+
+  @@index([pesertaId, periodeMulai])
+  @@index([ciUserId])
+  @@index([statusId])
+  @@map("monitoring")
+}
