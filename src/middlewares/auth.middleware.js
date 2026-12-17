@@ -1,32 +1,38 @@
-const authService = require("../services/auth.service");
-const { kodeRole } = require("../constants/master");
-const { unauthorized, forbidden } = require("../utils/httpError");
+const prisma = require("../config/database");
+const { unauthorized } = require("../utils/httpError");
 const { bacaToken, TokenError } = require("../utils/token");
+const { kodeRole } = require("../utils/user");
 
-function ambilClaims(req) {
-  const match = /^Bearer\s+(.+)$/i.exec(req.get("authorization") ?? "");
-  if (!match) throw unauthorized("Token autentikasi diperlukan.");
-
-  try {
-    return bacaToken(match[1]);
-  } catch (error) {
-    if (error instanceof TokenError) throw unauthorized("Token tidak valid atau kedaluwarsa.");
-    throw error;
+async function autentikasi(req, res, next) {
+  const header = (req.headers.authorization || "").trim();
+  const [scheme, token, extra] = header.split(/\s+/);
+  if (scheme?.toLowerCase() !== "bearer" || !token || extra) {
+    throw unauthorized("Token autentikasi diperlukan");
   }
-}
 
-// Mengisi req.user = { id, role }.
-async function autentikasi(req, _res, next) {
-  const { id } = ambilClaims(req);
+  let id;
+  try {
+    id = bacaToken(token).id;
+  } catch (err) {
+    if (err instanceof TokenError) {
+      throw unauthorized("Token tidak valid atau kedaluwarsa");
+    }
+    throw err;
+  }
 
-  // User dibaca ulang tiap request, jadi akun nonaktif langsung ditolak.
-  const user = await authService.cariUser({ id });
-  if (!user?.aktif) throw unauthorized("Akun tidak aktif atau tidak ditemukan.");
+  const user = await prisma.user.findUnique({
+    where: { id },
+    select: {
+      id: true,
+      aktif: true,
+      role: { select: { nama: true } },
+    },
+  });
+  if (!user?.aktif || !user.role) {
+    throw unauthorized("Akun tidak aktif atau tidak ditemukan");
+  }
 
-  const role = kodeRole(user.role.nama);
-  if (!role) throw forbidden("Role akun tidak dikenali.");
-
-  req.user = { id: user.id, role };
+  req.user = { id: user.id, role: kodeRole(user.role.nama) };
   next();
 }
 

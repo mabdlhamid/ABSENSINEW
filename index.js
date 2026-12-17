@@ -1,41 +1,46 @@
 require("dotenv").config();
 
-const http = require("http");
 const { assertTokenConfig } = require("./src/utils/token");
 
-// Fail-fast: hentikan server jika konfigurasi wajib belum lengkap.
-if (!process.env.DATABASE_URL) {
+if (!process.env.DATABASE_URL?.trim()) {
   console.error("DATABASE_URL wajib diatur di .env");
   process.exit(1);
 }
+
 try {
   assertTokenConfig();
-} catch (error) {
-  console.error(error.message);
+} catch (err) {
+  console.error(err.message);
   process.exit(1);
 }
 
 const app = require("./src/app");
-const db = require("./src/config/database");
+const prisma = require("./src/config/database");
 
 const port = Number(process.env.PORT) || 3000;
-const host = process.env.HOST || "localhost";
+const host = process.env.HOST?.trim();
 
-const server = http.createServer(app);
+const onListening = () => {
+  console.log(`Server berjalan di http://${host || "localhost"}:${port}`);
+};
 
-server.listen(port, host, () => {
-  console.log(`>> Listening for requests on http://${host}:${port}`);
-});
+const server = host ? app.listen(port, host, onListening) : app.listen(port, onListening);
 
 let shuttingDown = false;
 function shutdown() {
   if (shuttingDown) return;
   shuttingDown = true;
-  // Paksa keluar jika koneksi tidak kunjung tertutup.
-  setTimeout(() => process.exit(1), 10_000).unref();
+
+  setTimeout(() => process.exit(1), 10000).unref();
   server.close(async () => {
-    await db.$disconnect();
-    process.exit(0);
+    let code = 0;
+    try {
+      await prisma.$disconnect();
+    } catch (err) {
+      console.error("Gagal menutup koneksi database:", err.message);
+      code = 1;
+    }
+    process.exit(code);
   });
   server.closeIdleConnections?.();
 }

@@ -3,14 +3,13 @@ const { rateLimit } = require("express-rate-limit");
 const authController = require("../controllers/auth.controller");
 const autentikasi = require("../middlewares/auth.middleware");
 
-// Maksimal 10 percobaan login GAGAL per IP setiap 15 menit.
 const batasLogin = rateLimit({
   windowMs: 15 * 60 * 1000,
-  limit: 10,
+  limit: 30,
   skipSuccessfulRequests: true,
   standardHeaders: "draft-7",
   legacyHeaders: false,
-  message: { message: "Terlalu banyak percobaan login. Coba lagi beberapa menit lagi." },
+  message: { message: "Terlalu banyak percobaan login, coba lagi beberapa menit lagi" },
 });
 
 const router = express.Router();

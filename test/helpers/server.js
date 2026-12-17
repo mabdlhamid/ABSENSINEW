@@ -3,7 +3,7 @@ process.env.JWT_SECRET = "x".repeat(40);
 
 const bcrypt = require("bcrypt");
 const { tabel, tambah, pasangFakeDb } = require("./fakeDb");
-const { NAMA_ROLE } = require("../../src/constants/master");
+const { NAMA_ROLE } = require("../../src/utils/user");
 
 pasangFakeDb();
 const app = require("../../src/app");
