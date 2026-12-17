@@ -1,10 +1,7 @@
-/**
- * Error yang pesannya boleh dikirim ke klien.
- * Cukup `throw`, nanti error.middleware.js yang mengubahnya menjadi response.
- */
 class HttpError extends Error {
   constructor(status, message) {
     super(message);
+    this.name = "HttpError";
     this.status = status;
   }
 }

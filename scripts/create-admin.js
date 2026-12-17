@@ -1,43 +1,63 @@
 require("dotenv").config();
 const readline = require("node:readline/promises");
-const { stdin, stdout } = require("node:process");
 const prisma = require("../src/config/database");
 const { hashPassword } = require("../src/utils/password");
-const { ROLE, NAMA_ROLE } = require("../src/constants/master");
-const validator = require("../src/validators/user.validator");
+const {
+  NAMA_ROLE,
+  cekUsername,
+  cekNama,
+  cekEmail,
+  cekPassword,
+} = require("../src/utils/user");
 
 async function main() {
-  const rl = readline.createInterface({ input: stdin, output: stdout });
+  const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
+
   try {
-    const usernameInput = await rl.question("Username admin: ");
-    const namaInput = await rl.question("Nama admin: ");
-    const emailInput = await rl.question("Email (opsional): ");
-    const passwordInput = await rl.question("Password (minimal 8 karakter): ");
+    const username = cekUsername(await rl.question("Username admin: "));
+    const sudahAda = await prisma.user.findUnique({
+      where: { username },
+      select: { id: true },
+    });
+    if (sudahAda) throw new Error("Username sudah terdaftar");
 
-    const username = validator.validasiUsername(usernameInput);
-    const nama = validator.validasiNama(namaInput);
-    const email = validator.validasiEmail(emailInput);
-    const password = validator.validasiPassword(passwordInput);
+    const nama = cekNama(await rl.question("Nama admin: "));
+    const email = cekEmail(await rl.question("Email (opsional): "));
+    if (email) {
+      const emailAda = await prisma.user.findUnique({
+        where: { email },
+        select: { id: true },
+      });
+      if (emailAda) throw new Error("Email sudah terdaftar");
+    }
 
-    if (await prisma.user.findUnique({ where: { username } }))
-      throw new Error("Username sudah terdaftar.");
+    const password = cekPassword(await rl.question("Password (minimal 8 karakter): "));
+    const ulang = await rl.question("Ulangi password: ");
+    if (password !== ulang) throw new Error("Konfirmasi password tidak cocok");
+
     const user = await prisma.user.create({
       data: {
         username,
         nama,
         email,
         passwordHash: await hashPassword(password),
-        role: { connect: { nama: NAMA_ROLE[ROLE.ADMIN] } },
+        role: { connect: { nama: NAMA_ROLE.ADMIN } },
       },
+      select: { username: true },
     });
-    console.log(`Admin ${user.username} berhasil dibuat.`);
+
+    console.log(`Admin ${user.username} berhasil dibuat`);
   } finally {
     rl.close();
     await prisma.$disconnect();
   }
 }
 
-main().catch((error) => {
-  console.error(error.message);
+main().catch((err) => {
+  if (err?.code === "P2025") {
+    console.error('Role "Admin" belum ada di tabel roles, jalankan seed database dulu');
+  } else {
+    console.error(err.message);
+  }
   process.exitCode = 1;
 });

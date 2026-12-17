@@ -4,14 +4,15 @@
  */
 const path = require("node:path");
 const { randomUUID } = require("node:crypto");
-const { NAMA_ROLE, STATUS_PESERTA, STATUS_KEGIATAN } = require("../../src/constants/master");
+const { Prisma } = require("@prisma/client");
+const { NAMA_ROLE } = require("../../src/utils/user");
 
 const buatMaster = (daftarNama) => daftarNama.map((nama) => ({ id: randomUUID(), nama }));
 
 const tabel = {
   role: buatMaster(Object.values(NAMA_ROLE)),
-  statusPeserta: buatMaster(Object.values(STATUS_PESERTA)),
-  statusKegiatan: buatMaster(Object.values(STATUS_KEGIATAN)),
+  statusPeserta: buatMaster(["AKTIF", "SELESAI", "DIBATALKAN"]),
+  statusKegiatan: buatMaster(["MENUNGGU", "DISETUJUI", "PERLU_REVISI", "DITOLAK"]),
   user: [],
   peserta: [],
   kegiatan: [],
@@ -29,21 +30,43 @@ const RELASI = {
 const cariBaris = (namaTabel, where) =>
   tabel[namaTabel].find((baris) => cocok(namaTabel, baris, where));
 
-// Menambahkan relasi ke sebuah baris sesuai `include` atau `select`.
-function lengkapi(namaTabel, baris, include = {}) {
-  if (!baris) return null;
-  const hasil = { ...baris };
+// Ambil isi relasi baik opsi berupa `true`, `{ include }`, maupun `{ select }`.
+function ambilRelasi(namaTabel, baris, nama, opsi) {
+  const opsiRelasi = typeof opsi === "object" ? opsi : {};
 
-  for (const [nama, opsi] of Object.entries(include)) {
-    if (nama === "feedback") {
-      hasil.feedback = tabel.feedback
-        .filter((f) => f.kegiatanId === baris.id)
-        .map((f) => lengkapi("feedback", f, opsi.include));
-      continue;
+  if (namaTabel === "kegiatan" && nama === "feedback") {
+    return tabel.feedback
+      .filter((f) => f.kegiatanId === baris.id)
+      .map((f) => lengkapi("feedback", f, opsiRelasi));
+  }
+
+  const relasi = RELASI[namaTabel]?.[nama];
+  if (!relasi) return undefined;
+
+  const [tujuan, kolom] = relasi;
+  const terkait = baris[kolom] ? cariBaris(tujuan, { id: baris[kolom] }) : null;
+  return lengkapi(tujuan, terkait, opsiRelasi);
+}
+
+// Bentuk objek hasil sesuai `select` atau `include` seperti Prisma.
+function lengkapi(namaTabel, baris, { select, include } = {}) {
+  if (!baris) return null;
+
+  if (select) {
+    const hasil = {};
+    for (const [nama, opsi] of Object.entries(select)) {
+      if (!opsi) continue;
+      const isRelasi =
+        (namaTabel === "kegiatan" && nama === "feedback") || Boolean(RELASI[namaTabel]?.[nama]);
+      hasil[nama] = isRelasi ? ambilRelasi(namaTabel, baris, nama, opsi) : baris[nama];
     }
-    const [tujuan, kolom] = RELASI[namaTabel][nama];
-    const terkait = cariBaris(tujuan, { id: baris[kolom] });
-    hasil[nama] = lengkapi(tujuan, terkait, opsi.include ?? (tujuan === "user" ? {} : undefined));
+    return hasil;
+  }
+
+  const hasil = { ...baris };
+  for (const [nama, opsi] of Object.entries(include ?? {})) {
+    if (!opsi) continue;
+    hasil[nama] = ambilRelasi(namaTabel, baris, nama, opsi);
   }
   return hasil;
 }
@@ -67,7 +90,11 @@ function cocok(namaTabel, baris, where = {}) {
 // Mengubah `{ role: { connect: { nama } } }` menjadi `{ roleId }`.
 function terapkanConnect(namaTabel, data) {
   const hasil = { ...data };
-  const relasi = { ...RELASI[namaTabel], ci: ["user", "ciUserId"] };
+  const relasi = {
+    ...RELASI[namaTabel],
+    ci: ["user", "ciUserId"],
+    penulis: ["user", "ciUserId"],
+  };
 
   for (const [nama, nilai] of Object.entries(data)) {
     if (!nilai?.connect) continue;
@@ -96,24 +123,37 @@ function pastikanUnik(data, idSendiri) {
       u.id !== idSendiri &&
       (u.username === data.username || (data.email && u.email === data.email)),
   );
-  if (bentrok) throw Object.assign(new Error("duplikat"), { code: "P2002" });
+  if (bentrok) {
+    throw new Prisma.PrismaClientKnownRequestError("duplikat", {
+      code: "P2002",
+      clientVersion: Prisma.prismaVersion?.client ?? "test",
+    });
+  }
 }
 
 function model(namaTabel) {
-  const cari = async ({ where, include }) =>
-    lengkapi(namaTabel, cariBaris(namaTabel, where), include);
+  const cari = async ({ where, include, select }) =>
+    lengkapi(namaTabel, cariBaris(namaTabel, where), { include, select });
 
   return {
     findUnique: cari,
     findFirst: cari,
-    findMany: async ({ where, include, skip = 0, take = 1000 }) =>
+    findMany: async ({ where, include, select, skip = 0, take = 1000 }) =>
       tabel[namaTabel]
         .filter((baris) => cocok(namaTabel, baris, where))
         .sort((a, b) => (b.tanggal ?? 0) - (a.tanggal ?? 0))
         .slice(skip, skip + take)
-        .map((baris) => lengkapi(namaTabel, baris, include)),
+        .map((baris) => lengkapi(namaTabel, baris, { include, select })),
     count: async ({ where }) => tabel[namaTabel].filter((b) => cocok(namaTabel, b, where)).length,
-    create: async ({ data, include }) => lengkapi(namaTabel, tambah(namaTabel, data), include),
+    create: async ({ data, include, select }) =>
+      lengkapi(namaTabel, tambah(namaTabel, data), { include, select }),
+    update: async ({ where, data, include, select }) => {
+      const baris = cariBaris(namaTabel, where);
+      const { feedback, ...isi } = data;
+      Object.assign(baris, terapkanConnect(namaTabel, isi));
+      if (feedback) tambah("feedback", { kegiatanId: baris.id, ...feedback.create });
+      return lengkapi(namaTabel, baris, { include, select });
+    },
     updateMany: async ({ where, data }) => {
       const barisCocok = tabel[namaTabel].filter((b) => cocok(namaTabel, b, where));
       barisCocok.forEach((b) => Object.assign(b, data));
@@ -129,17 +169,17 @@ const db = {
 };
 
 // User punya aturan unik dan profil peserta bersarang, jadi create/update dibuat khusus.
-db.user.create = async ({ data, include }) => {
+db.user.create = async ({ data, include, select }) => {
   const { profilPeserta, ...akun } = data;
   pastikanUnik(akun);
 
   const user = tambah("user", { aktif: true, email: null, ...akun });
   if (profilPeserta)
     tambah("peserta", { userId: user.id, ciUserId: null, ...profilPeserta.create });
-  return lengkapi("user", user, include);
+  return lengkapi("user", user, { include, select });
 };
 
-db.user.update = async ({ where, data, include }) => {
+db.user.update = async ({ where, data, include, select }) => {
   const { profilPeserta, ...akun } = data;
   const user = cariBaris("user", where);
   pastikanUnik(akun, user.id);
@@ -148,7 +188,7 @@ db.user.update = async ({ where, data, include }) => {
   if (profilPeserta && !cariBaris("peserta", { userId: user.id })) {
     tambah("peserta", { userId: user.id, ciUserId: null, ...profilPeserta.upsert.create });
   }
-  return lengkapi("user", user, include);
+  return lengkapi("user", user, { include, select });
 };
 
 // Harus dipanggil SEBELUM require("../src/app").

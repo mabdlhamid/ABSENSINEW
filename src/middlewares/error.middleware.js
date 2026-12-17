@@ -1,35 +1,42 @@
-/** Satu tempat untuk semua response error. Controller tidak perlu try/catch. */
+const { Prisma } = require("@prisma/client");
 const { HttpError } = require("../utils/httpError");
 
-// Kode error bawaan Express dan Prisma.
-const ERROR_DIKENAL = {
-  "entity.parse.failed": [400, "Body harus berupa JSON yang valid."],
-  "entity.too.large": [413, "Ukuran body terlalu besar."],
-  P2002: [409, "Username atau email sudah digunakan."],
-  P2003: [400, "Relasi data tidak valid."],
-  P2025: [404, "Data tidak ditemukan."],
+const ERROR_BODY = {
+  "entity.parse.failed": [400, "Body harus berupa JSON yang valid"],
+  "entity.too.large": [413, "Ukuran body terlalu besar"],
 };
 
-function notFound(_req, res) {
-  res.status(404).json({ message: "Endpoint tidak ditemukan." });
+const ERROR_PRISMA = {
+  P2000: [400, "Panjang data melebihi batas yang diizinkan"],
+  P2002: [409, "Data sudah digunakan atau duplikat"],
+  P2003: [400, "Relasi data tidak valid"],
+  P2023: [400, "Format data atau ID tidak valid"],
+  P2025: [404, "Data tidak ditemukan"],
+};
+
+function notFound(req, res) {
+  res.status(404).json({ message: "Endpoint tidak ditemukan" });
 }
 
-// Express mengenali error handler dari 4 parameternya, jadi `next` harus tetap ditulis.
-function errorHandler(error, _req, res, next) {
-  if (res.headersSent) return next(error);
+function errorHandler(err, req, res, next) {
+  if (res.headersSent) return next(err);
 
-  if (error instanceof HttpError) {
-    return res.status(error.status).json({ message: error.message });
+  if (err instanceof HttpError) {
+    return res.status(err.status).json({ message: err.message });
   }
 
-  const dikenal = ERROR_DIKENAL[error?.type ?? error?.code];
-  if (dikenal) {
-    const [status, message] = dikenal;
+  if (err instanceof Prisma.PrismaClientKnownRequestError && Object.hasOwn(ERROR_PRISMA, err.code)) {
+    const [status, message] = ERROR_PRISMA[err.code];
     return res.status(status).json({ message });
   }
 
-  console.error(error);
-  res.status(500).json({ message: "Terjadi kesalahan pada server." });
+  if (Object.hasOwn(ERROR_BODY, err?.type)) {
+    const [status, message] = ERROR_BODY[err.type];
+    return res.status(status).json({ message });
+  }
+
+  console.error(err);
+  res.status(500).json({ message: "Terjadi kesalahan pada server" });
 }
 
 module.exports = { notFound, errorHandler };

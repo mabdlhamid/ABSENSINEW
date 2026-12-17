@@ -7,12 +7,19 @@ const { notFound, errorHandler } = require("./middlewares/error.middleware");
 
 const app = express();
 
-if (process.env.TRUST_PROXY) app.set("trust proxy", Number(process.env.TRUST_PROXY));
-app.disable("x-powered-by");
-app.use(helmet());
-app.use(express.json({ limit: "1mb" }));
+const trustProxy = process.env.TRUST_PROXY?.trim();
+if (trustProxy) {
+  const hops = Number(trustProxy);
+  if (!Number.isInteger(hops) || hops < 0) {
+    throw new Error("TRUST_PROXY harus berupa angka bulat 0 atau lebih");
+  }
+  app.set("trust proxy", hops);
+}
 
-app.get("/", (_req, res) => res.json({ message: "API Magang CI berjalan" }));
+app.use(helmet());
+app.use(express.json({ limit: "100kb" }));
+
+app.get("/", (req, res) => res.json({ message: "API Magang CI berjalan" }));
 app.use("/api/auth", authRoutes);
 app.use("/api/users", userRoutes);
 app.use("/api/kegiatan", kegiatanRoutes);

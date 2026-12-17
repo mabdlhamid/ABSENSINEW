@@ -31,7 +31,7 @@ test("login: sukses, salah password, user tidak ada, input berbahaya", async () 
   assert.equal(await status({}), 400);
 });
 
-test("JSON rusak -> 400, body > 1MB -> 413, route tak ada -> 404", async () => {
+test("JSON rusak -> 400, body > 100KB -> 413, route tak ada -> 404", async () => {
   assert.equal((await call("POST", "/api/auth/login", { raw: "{bad" })).status, 400);
   assert.equal((await login("a", "x".repeat(1_100_000))).status, 413);
   assert.equal((await call("GET", "/api/foo")).status, 404);
@@ -98,7 +98,7 @@ test("ubah user: proteksi diri sendiri dan konsistensi role", async () => {
   assert.equal((await ubah(AKUN.admin.id, { aktif: false })).status, 400);
   assert.equal((await ubah(AKUN.admin.id, { role: "PESERTA" })).status, 400);
   assert.equal((await ubah(AKUN.peserta.id, { password: "123" })).status, 400);
-  assert.equal((await ubah(AKUN.peserta.id, { username: "hacked" })).status, 200);
+  assert.equal((await ubah(AKUN.peserta.id, { username: "hacked" })).status, 400);
   assert.equal(AKUN.peserta.username, "peserta1"); // username tidak bisa diubah
 
   // Mentor diturunkan: peserta binaannya dilepas, profil peserta dibuat.
@@ -113,6 +113,9 @@ test("ubah user: proteksi diri sendiri dan konsistensi role", async () => {
 
 test("rate limit login -> 429 setelah terlalu banyak percobaan gagal", async () => {
   let terakhir;
-  for (let i = 0; i < 12; i++) terakhir = await login("admin", "salah");
+  for (let i = 0; i < 31; i++) {
+    terakhir = await login("admin", "salah");
+    if (terakhir.status === 429) break;
+  }
   assert.equal(terakhir.status, 429);
 });

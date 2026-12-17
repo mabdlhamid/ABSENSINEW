@@ -7,11 +7,6 @@ datasource db {
   url      = env("DATABASE_URL")
 }
 
-// =====================================================================
-// TABEL MASTER (pengganti enum)
-// Baris diisi oleh migration. Kode mencari baris lewat kolom `nama`,
-// jadi JANGAN mengganti isi `nama` tanpa mengubah src/constants/master.js
-// =====================================================================
 
 model Role {
   id   String @id @default(uuid()) @db.Char(36)
