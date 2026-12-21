@@ -1,8 +1,8 @@
 const prisma = require("../config/database");
-const { badRequest, unauthorized } = require("../utils/httpError");
+const { badRequest, unauthorized, forbidden } = require("../utils/httpError");
 const { verifyPassword } = require("../utils/password");
 const { buatToken } = require("../utils/token");
-const { USER_SELECT, formatUser } = require("../utils/user");
+const { USER_SELECT, formatUser, kodeRole } = require("../utils/validasi");
 
 async function login(req, res) {
   const { username, password } = req.body ?? {};
@@ -21,6 +21,7 @@ async function login(req, res) {
   if (!user?.aktif || !cocok) {
     throw unauthorized("Username atau password salah");
   }
+  if (!kodeRole(user.role.nama)) throw forbidden("Role akun tidak dikenali");
 
   res.json({
     token: buatToken(user),

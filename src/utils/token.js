@@ -1,5 +1,5 @@
 const jwt = require("jsonwebtoken");
-const { isUuid } = require("./uuid");
+const { isUuid } = require("./validasi");
 
 class TokenError extends Error {}
 class ConfigError extends Error {}

@@ -2,13 +2,7 @@ require("dotenv").config();
 const readline = require("node:readline/promises");
 const prisma = require("../src/config/database");
 const { hashPassword } = require("../src/utils/password");
-const {
-  NAMA_ROLE,
-  cekUsername,
-  cekNama,
-  cekEmail,
-  cekPassword,
-} = require("../src/utils/user");
+const { NAMA_ROLE, cekUsername, cekNama, cekEmail, cekPassword } = require("../src/utils/validasi");
 
 async function main() {
   const rl = readline.createInterface({ input: process.stdin, output: process.stdout });

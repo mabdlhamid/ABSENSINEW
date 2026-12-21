@@ -1,5 +1,11 @@
 const { badRequest } = require("./httpError");
 
+const POLA_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function isUuid(nilai) {
+  return typeof nilai === "string" && POLA_UUID.test(nilai);
+}
+
 const NAMA_ROLE = {
   ADMIN: "Admin",
   MENTOR_CI: "Mentor CI",
@@ -80,6 +86,7 @@ function cekEmail(email) {
 }
 
 module.exports = {
+  isUuid,
   NAMA_ROLE,
   USER_SELECT,
   kodeRole,

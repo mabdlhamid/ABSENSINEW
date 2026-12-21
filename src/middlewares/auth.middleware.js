@@ -1,7 +1,7 @@
 const prisma = require("../config/database");
-const { unauthorized } = require("../utils/httpError");
+const { unauthorized, forbidden } = require("../utils/httpError");
 const { bacaToken, TokenError } = require("../utils/token");
-const { kodeRole } = require("../utils/user");
+const { kodeRole } = require("../utils/validasi");
 
 async function autentikasi(req, res, next) {
   const header = (req.headers.authorization || "").trim();
@@ -32,8 +32,17 @@ async function autentikasi(req, res, next) {
     throw unauthorized("Akun tidak aktif atau tidak ditemukan");
   }
 
-  req.user = { id: user.id, role: kodeRole(user.role.nama) };
+  const role = kodeRole(user.role.nama);
+  if (!role) throw forbidden("Role akun tidak dikenali");
+  req.user = { id: user.id, role };
   next();
 }
 
-module.exports = autentikasi;
+function izinkanRole(...roles) {
+  return (req, res, next) => {
+    if (!roles.includes(req.user?.role)) throw forbidden("Role tidak memiliki akses");
+    next();
+  };
+}
+
+module.exports = { autentikasi, izinkanRole };

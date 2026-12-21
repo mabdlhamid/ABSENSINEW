@@ -1,18 +1,45 @@
 const prisma = require("../config/database");
-const { isUuid } = require("../utils/uuid");
-const { parseTanggal, formatTanggal, tanggalHariIni } = require("../utils/tanggal");
+const { isUuid } = require("../utils/validasi");
+const { parseTanggal, formatTanggal } = require("../utils/tanggal");
+const {
+  cekTanggalMagang,
+  kunciPeserta,
+  kunciPesertaByUser,
+  pastikanHadir,
+  bersihkanHadir,
+} = require("../utils/kehadiran");
 const { badRequest, forbidden, notFound, conflict } = require("../utils/httpError");
 
 const semuaStatus = ["MENUNGGU", "DISETUJUI", "PERLU_REVISI", "DITOLAK"];
 
-const relasi = {
-  status: true,
-  peserta: { include: { user: true } },
+const SELECT_FEEDBACK = {
+  id: true,
+  kegiatanId: true,
+  isi: true,
+  dibuatPada: true,
+  penulis: { select: { id: true, nama: true } },
 };
 
-const relasiDetail = {
-  ...relasi,
-  feedback: { include: { penulis: true }, orderBy: { dibuatPada: "asc" } },
+const SELECT_KEGIATAN = {
+  id: true,
+  statusId: true,
+  pesertaId: true,
+  tanggal: true,
+  judul: true,
+  uraian: true,
+  dibuatPada: true,
+  diperbaruiPada: true,
+  status: { select: { nama: true } },
+  peserta: {
+    select: {
+      id: true,
+      userId: true,
+      tanggalMulai: true,
+      tanggalSelesai: true,
+      user: { select: { nama: true } },
+    },
+  },
+  feedback: { select: SELECT_FEEDBACK, orderBy: { dibuatPada: "asc" } },
 };
 
 function bolehDilihat(user) {
@@ -22,13 +49,13 @@ function bolehDilihat(user) {
   return where;
 }
 
-async function cariKegiatan(req) {
+async function cariKegiatan(req, select = SELECT_KEGIATAN, db = prisma) {
   const { id } = req.params;
   if (!isUuid(id)) throw badRequest("ID tidak valid.");
 
-  const kegiatan = await prisma.kegiatan.findFirst({
+  const kegiatan = await db.kegiatan.findFirst({
     where: { id, ...bolehDilihat(req.user) },
-    include: relasiDetail,
+    select,
   });
   if (!kegiatan) throw notFound("Kegiatan tidak ditemukan.");
 
@@ -58,7 +85,7 @@ function formatKegiatan(kegiatan) {
       userId: kegiatan.peserta.userId,
       nama: kegiatan.peserta.user.nama,
     },
-    feedback: kegiatan.feedback?.map(formatFeedback), // hanya di detail
+    feedback: kegiatan.feedback?.map(formatFeedback),
     dibuatPada: kegiatan.dibuatPada,
     diperbaruiPada: kegiatan.diperbaruiPada,
   };
@@ -69,19 +96,6 @@ function cekTeks(nilai, nama, maksimal) {
     throw badRequest(`${nama} wajib diisi (maksimal ${maksimal} karakter).`);
   }
   return nilai.trim();
-}
-
-function cekTanggal(nilai, peserta) {
-  const tanggal = parseTanggal(nilai);
-  if (!tanggal) throw badRequest("Tanggal harus berformat YYYY-MM-DD.");
-
-  const { tanggalMulai, tanggalSelesai } = peserta;
-  if (nilai > tanggalHariIni()) throw badRequest("Tanggal tidak boleh di masa depan.");
-  if (tanggalMulai && tanggal < tanggalMulai) throw badRequest("Tanggal sebelum mulai magang.");
-  if (tanggalSelesai && tanggal > tanggalSelesai)
-    throw badRequest("Tanggal setelah selesai magang.");
-
-  return tanggal;
 }
 
 async function daftar(req, res) {
@@ -111,14 +125,16 @@ async function daftar(req, res) {
     where.tanggal = { gte: awal, lte: akhir };
   }
 
-  const data = await prisma.kegiatan.findMany({
-    where,
-    include: relasi,
-    orderBy: [{ tanggal: "desc" }, { dibuatPada: "desc" }],
-    skip: (page - 1) * limit,
-    take: limit,
-  });
-  const total = await prisma.kegiatan.count({ where });
+  const [data, total] = await Promise.all([
+    prisma.kegiatan.findMany({
+      where,
+      select: SELECT_KEGIATAN,
+      orderBy: [{ tanggal: "desc" }, { dibuatPada: "desc" }],
+      skip: (page - 1) * limit,
+      take: limit,
+    }),
+    prisma.kegiatan.count({ where }),
+  ]);
 
   res.json({
     data: data.map(formatKegiatan),
@@ -133,65 +149,66 @@ async function detail(req, res) {
 
 async function buat(req, res) {
   const body = req.body ?? {};
-
-  const peserta = await prisma.peserta.findUnique({
-    where: { userId: req.user.id },
-    include: { status: true },
-  });
-  if (peserta?.status.nama !== "AKTIF") {
-    throw forbidden("Hanya peserta aktif yang bisa mengisi kegiatan.");
-  }
-
-  const kegiatan = await prisma.kegiatan.create({
-    data: {
-      judul: cekTeks(body.judul, "Judul", 191),
-      uraian: cekTeks(body.uraian, "Uraian", 5000),
-      tanggal: cekTanggal(body.tanggal, peserta),
-      peserta: { connect: { id: peserta.id } },
-      status: { connect: { nama: "MENUNGGU" } },
-    },
-    include: relasi,
+  const kegiatan = await prisma.$transaction(async (db) => {
+    const id = await kunciPesertaByUser(db, req.user.id);
+    const peserta = await db.peserta.findUnique({
+      where: { id },
+      select: {
+        id: true,
+        tanggalMulai: true,
+        tanggalSelesai: true,
+        status: { select: { nama: true } },
+      },
+    });
+    if (peserta?.status.nama !== "AKTIF")
+      throw forbidden("Hanya peserta aktif yang bisa mengisi kegiatan.");
+    const tanggal = cekTanggalMagang(body.tanggal, peserta);
+    await pastikanHadir(db, id, tanggal);
+    return db.kegiatan.create({
+      data: {
+        judul: cekTeks(body.judul, "Judul", 191),
+        uraian: cekTeks(body.uraian, "Uraian", 5000),
+        tanggal,
+        peserta: { connect: { id } },
+        status: { connect: { nama: "MENUNGGU" } },
+      },
+      select: SELECT_KEGIATAN,
+    });
   });
 
   res.status(201).json({ kegiatan: formatKegiatan(kegiatan) });
 }
 
 async function ubah(req, res) {
-  const lama = await cariKegiatan(req);
-  if (!["MENUNGGU", "PERLU_REVISI"].includes(lama.status.nama)) {
-    throw conflict("Kegiatan ini sudah tidak bisa diubah.");
-  }
-
   const { judul, uraian, tanggal } = req.body ?? {};
-  const data = {};
-  if (judul !== undefined) data.judul = cekTeks(judul, "Judul", 191);
-  if (uraian !== undefined) data.uraian = cekTeks(uraian, "Uraian", 5000);
-  if (tanggal !== undefined) data.tanggal = cekTanggal(tanggal, lama.peserta);
-  if (Object.keys(data).length === 0) throw badRequest("Tidak ada data yang diubah.");
-
-  const kegiatan = await prisma.kegiatan.update({
-    // statusId ikut dicek, supaya gagal kalau mentor baru saja mengubah statusnya.
-    where: { id: lama.id, statusId: lama.statusId, dihapusPada: null },
-    data: { ...data, status: { connect: { nama: "MENUNGGU" } } },
-    include: relasiDetail,
+  if (judul === undefined && uraian === undefined && tanggal === undefined) {
+    throw badRequest("Tidak ada data yang diubah.");
+  }
+  const awal = await cariKegiatan(req, { pesertaId: true });
+  const kegiatan = await prisma.$transaction(async (db) => {
+    await kunciPeserta(db, awal.pesertaId);
+    const lama = await cariKegiatan(req, SELECT_KEGIATAN, db);
+    if (lama.status.nama !== "PERLU_REVISI") {
+      throw conflict("Kegiatan hanya bisa diubah setelah admin meminta revisi.");
+    }
+    const data = {};
+    if (judul !== undefined) data.judul = cekTeks(judul, "Judul", 191);
+    if (uraian !== undefined) data.uraian = cekTeks(uraian, "Uraian", 5000);
+    if (tanggal !== undefined) data.tanggal = cekTanggalMagang(tanggal, lama.peserta);
+    const tujuan = data.tanggal || lama.tanggal;
+    await pastikanHadir(db, lama.pesertaId, tujuan);
+    const hasil = await db.kegiatan.update({
+      where: { id: lama.id, statusId: lama.statusId, dihapusPada: null },
+      data: { ...data, status: { connect: { nama: "MENUNGGU" } } },
+      select: SELECT_KEGIATAN,
+    });
+    if (tujuan.getTime() !== lama.tanggal.getTime()) {
+      await bersihkanHadir(db, lama.pesertaId, lama.tanggal);
+    }
+    return hasil;
   });
 
   res.json({ kegiatan: formatKegiatan(kegiatan) });
-}
-
-async function hapus(req, res) {
-  const kegiatan = await cariKegiatan(req);
-  if (kegiatan.status.nama !== "MENUNGGU") {
-    throw conflict("Hanya kegiatan berstatus MENUNGGU yang bisa dihapus.");
-  }
-
-  // Soft delete: datanya tetap ada di database.
-  await prisma.kegiatan.update({
-    where: { id: kegiatan.id, statusId: kegiatan.statusId, dihapusPada: null },
-    data: { dihapusPada: new Date() },
-  });
-
-  res.status(204).end();
 }
 
 async function tinjau(req, res) {
@@ -199,14 +216,22 @@ async function tinjau(req, res) {
   if (!["DISETUJUI", "PERLU_REVISI", "DITOLAK"].includes(status)) {
     throw badRequest("status harus DISETUJUI, PERLU_REVISI, atau DITOLAK.");
   }
-
-  const lama = await cariKegiatan(req);
+  if (status === "PERLU_REVISI" && req.user.role !== "ADMIN") {
+    throw forbidden("Hanya admin yang dapat meminta revisi.");
+  }
+  const lama = await cariKegiatan(req, {
+    id: true,
+    status: { select: { nama: true } },
+    statusId: true,
+  });
   if (lama.status.nama !== "MENUNGGU") throw conflict("Kegiatan ini sudah ditinjau.");
 
   const data = { status: { connect: { nama: status } } };
 
   // Catatan wajib kalau tidak disetujui.
-  if (status !== "DISETUJUI" || catatan) {
+  const catatanAda = typeof catatan === "string" ? catatan.trim().length > 0 : catatan != null;
+
+  if (status !== "DISETUJUI" || catatanAda) {
     data.feedback = {
       create: {
         isi: cekTeks(catatan, "Catatan", 2000),
@@ -218,7 +243,7 @@ async function tinjau(req, res) {
   const kegiatan = await prisma.kegiatan.update({
     where: { id: lama.id, statusId: lama.statusId, dihapusPada: null },
     data,
-    include: relasiDetail,
+    select: SELECT_KEGIATAN,
   });
 
   res.json({ kegiatan: formatKegiatan(kegiatan) });
@@ -226,14 +251,14 @@ async function tinjau(req, res) {
 
 async function tambahFeedback(req, res) {
   const isi = cekTeks(req.body?.isi, "Feedback", 2000);
-  const kegiatan = await cariKegiatan(req);
+  const kegiatan = await cariKegiatan(req, { id: true });
 
   const feedback = await prisma.feedback.create({
     data: { isi, kegiatanId: kegiatan.id, ciUserId: req.user.id },
-    include: { penulis: true },
+    select: SELECT_FEEDBACK,
   });
 
   res.status(201).json({ feedback: formatFeedback(feedback) });
 }
 
-module.exports = { daftar, detail, buat, ubah, hapus, tinjau, tambahFeedback };
+module.exports = { daftar, detail, buat, ubah, tinjau, tambahFeedback };
